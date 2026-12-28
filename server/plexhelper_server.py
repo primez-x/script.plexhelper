@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 POLL_SECONDS = 4
 FRIENDS_SECONDS = 60
 RETRY_SECONDS = 5 * 60
+PAGE_SIZE = 100  # Plex sends 20 rows without a size and rejects more than 100 seasons or episodes
 REFRESH_SECONDS = 30
 # Radarr and Sonarr start the search a few seconds after an add
 SEARCH_START_SECONDS = 30
@@ -228,7 +229,15 @@ class Service:
         return {"state": "accepted"}
 
     def children(self, key):
-        return self.plex(f"/library/metadata/{key}/children", base="PLEX_METADATA_URL")[0]["MediaContainer"].get("Metadata", [])
+        rows, total = [], 1
+        while len(rows) < total:
+            box = self.plex(f"/library/metadata/{key}/children?X-Plex-Container-Start={len(rows)}&X-Plex-Container-Size={PAGE_SIZE}",
+                            base="PLEX_METADATA_URL")[0]["MediaContainer"]
+            page, total = box.get("Metadata", []), box.get("totalSize", 0)
+            rows += page
+            if not page:
+                break
+        return rows
 
     def parts(self, key, title, arr):
         """Return the state of each season and episode of a show that searches or downloads, by Plex id."""

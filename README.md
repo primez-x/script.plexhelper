@@ -58,7 +58,7 @@ The server reads the Plex token and the Radarr and Sonarr keys from these files.
 Set the address of the server in the add-on settings. The skin reads these Home window properties:
 
 - `PlexHelper.Watchlist.Searching`, `PlexHelper.Watchlist.Active`: Plex ids as `|plex://movie/…|plex://show/…|`.
-- `PlexHelper.Watchlist.Ring.N`: Plex ids of the downloads that are N percent done, in steps of 5.
+- `PlexHelper.Watchlist.Ring.N`: Plex ids of the downloads that are N percent done.
 
 ## Test
 
