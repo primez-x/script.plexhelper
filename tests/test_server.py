@@ -51,7 +51,11 @@ class Fake:
                 _, app, *rest = url.path.split("/")
                 if app == "plexmeta":
                     fake.children_reads += 1
-                    return self.reply({"MediaContainer": {"Metadata": fake.children[rest[-2]]}})
+                    start = int(query.get("X-Plex-Container-Start", 0))
+                    size = int(query.get("X-Plex-Container-Size", 20))
+                    rows = fake.children[rest[-2]]
+                    return self.reply({"MediaContainer": {"totalSize": len(rows), "Metadata": rows[start:start + size]}},
+                                      200 if size <= 100 else 400)
                 if app == "plex":
                     if fake.plex_status != 200:
                         return self.reply({}, fake.plex_status)
@@ -246,6 +250,16 @@ class ServiceTests(unittest.TestCase):
                          {guid: (i["state"], i["progress"]) for guid, i in self.service.items.items()})
         self.tick()
         self.assertEqual(4, self.fake.children_reads, "Plex ids are read once for each show")
+
+    def test_long_season_reports_every_episode(self):
+        self.fake.library["sonarr"] = [{"id": 3, "tvdbId": 9, "statistics": {"episodeFileCount": 0, "episodeCount": 170}}]
+        self.fake.watchlist = [show("s", 9)]
+        self.fake.children = {"s": [{"index": 1, "ratingKey": "s1", "guid": "plex://season/1"}],
+                              "s1": [{"index": n, "guid": f"plex://episode/{n}"} for n in range(1, 171)]}
+        self.fake.episodes = [self.episode(n, 1, n) for n in range(1, 171)]
+        self.fake.queue["sonarr"] = [{"seriesId": 3, "episodeId": n, "size": 100, "sizeleft": 40} for n in range(1, 171)]
+        self.tick()
+        self.assertEqual(172, len(self.service.items))
 
     def test_search_shows_on_the_missing_seasons_and_episodes(self):
         self.fake.library["sonarr"] = [{"id": 3, "tvdbId": 9, "statistics": {"episodeFileCount": 1, "episodeCount": 2}}]

@@ -2,7 +2,7 @@
 
 Each property holds the Plex ids in that state, as "|plex://movie/...|plex://show/...|".
 PlexHelper.Watchlist.Active holds the titles that search, download or import. PlexHelper.Watchlist.Ring.N
-holds the downloads that are N percent done, in steps of 5.
+holds the downloads that are N percent done.
 """
 import json
 import threading
@@ -17,7 +17,7 @@ import xbmcgui
 
 POLL_SECONDS = 3
 ERROR_SECONDS = 15
-NAMES = ["Searching", "Active"] + ["Ring.%d" % step for step in range(0, 101, 5)]
+NAMES = ["Searching", "Active"] + ["Ring.%d" % step for step in range(101)]
 
 
 def properties(items):
@@ -30,7 +30,7 @@ def properties(items):
             if state == "searching":
                 groups["Searching"].append(guid)
             else:
-                groups["Ring.%d" % (item["progress"] // 5 * 5)].append(guid)
+                groups["Ring.%d" % item["progress"]].append(guid)
     return {name: "|%s|" % "|".join(guids) if guids else "" for name, guids in groups.items()}
 
 

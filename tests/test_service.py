@@ -18,7 +18,7 @@ class PropertyTests(unittest.TestCase):
         self.assertEqual({
             "Searching": "|plex://movie/c|",
             "Active": "|plex://movie/c|plex://show/d|plex://show/e|plex://show/f|",
-            "Ring.95": "|plex://show/d|", "Ring.0": "|plex://show/e|", "Ring.100": "|plex://show/f|"},
+            "Ring.99": "|plex://show/d|", "Ring.3": "|plex://show/e|", "Ring.100": "|plex://show/f|"},
             {name: value for name, value in found.items() if value})
         self.assertEqual({""}, set(service.properties({}).values()))
 
