@@ -2,6 +2,7 @@
 <addon id="script.plexhelper" name="Plex Helper" version="1.0.0" provider-name="primez-x">
     <requires>
         <import addon="xbmc.python" version="3.0.0"/>
+        <import addon="script.module.pil" version="1.1.7"/>
     </requires>
     <extension point="xbmc.service" library="service.py"/>
     <extension point="xbmc.addon.metadata">
