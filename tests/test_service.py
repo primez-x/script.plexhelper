@@ -79,6 +79,27 @@ class FocusTests(unittest.TestCase):
         self.assertEqual(["image://http%3A%2F%2Fplex%2Fphoto%3Fa%3D1%26b%3D%2Fx%20y/", "image://http%3a%2f%2fplex/",
                           "image://resource%3A%2F%2Fart%2Fa.png/"], opened)
 
+    def test_blur_also_writes_the_page_and_menu_backgrounds(self):
+        from PIL import Image
+        import tempfile
+        import artwork
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Image.new("RGB", (800, 450), "blue")
+            image.paste("red", (400, 0, 800, 450))
+            path = artwork.render(tmp, "a", image, "blur", 240, 5)
+            with Image.open(path) as plain, Image.open(path + "-tiled.jpg") as tiled, Image.open(path + "-rounded.png") as rounded:
+                w, h = plain.size
+                self.assertEqual((2 * w, 2 * h), tiled.size)
+                # The picture is top right; its mirror images continue the colours to the left and below
+                for x, y, red in ((w + 5, 5, 0), (2 * w - 5, 5, 1), (w - 5, 5, 0), (5, 5, 1), (2 * w - 5, 2 * h - 5, 1)):
+                    r, _, b = tiled.getpixel((x, y))
+                    self.assertEqual(bool(red), r > b, (x, y))
+                self.assertEqual((w, h), rounded.size)
+                self.assertEqual([0, 255, 255], [rounded.getpixel(p)[3] for p in ((0, 0), (artwork.CORNER, 0), (w // 2, h // 2))])
+            Path(path + "-tiled.jpg").unlink()
+            artwork.render(tmp, "a", image, "blur", 240, 5)
+            self.assertTrue(Path(path + "-tiled.jpg").exists(), "a partly cleaned cache entry is made again")
+
     def test_art_preserves_opaque_pixels_and_bounds_cache(self):
         from PIL import Image
         import tempfile
