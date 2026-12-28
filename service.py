@@ -86,8 +86,9 @@ def _watchlist(monitor, window):
             if value != shown.get(name):
                 window.setProperty("PlexHelper." + name, value)
         shown = wanted
-        if wanted["Detail.State"] == "available" and now - opened >= 4:
-            # PKC replaces the page by the library page when the library has the title
+        if (wanted["Detail.State"] == "available" and now - opened >= 4
+                and xbmc.getCondVisibility("Window.IsDialogTopmost(movieinformation)")):
+            # PKC replaces the page by the library page when the library has the title. An open menu waits.
             opened = now
             xbmc.executebuiltin("RunPlugin(plugin://plugin.video.plexkodiconnect/?mode=discover_detail&library_only=1&rating_key=%s)" % key)
 
