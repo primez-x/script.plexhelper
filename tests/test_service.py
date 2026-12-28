@@ -57,6 +57,28 @@ class FocusTests(unittest.TestCase):
                 self.assertFalse(values.get("PlexHelper.ListItem.Title"))
             print(kind or "empty", {k: v for k, v in values.items() if k.endswith(("Title", "DBType", "Key"))})
 
+    def test_art_is_read_from_the_image_cache_of_kodi(self):
+        import tempfile
+        from unittest.mock import patch
+        import artwork
+        opened = []
+
+        class File:
+            def __init__(self, path):
+                opened.append(path)
+
+            def readBytes(self, size):
+                return b""
+
+            def close(self):
+                pass
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, xbmcvfs=types.SimpleNamespace(File=File)):
+            for source in ("http://plex/photo?a=1&b=/x y", "image://http%3a%2f%2fplex/", "resource://art/a.png"):
+                with self.assertRaises(Exception):
+                    artwork.render(tmp, source, None, "blur")
+        self.assertEqual(["image://http%3A%2F%2Fplex%2Fphoto%3Fa%3D1%26b%3D%2Fx%20y/", "image://http%3a%2f%2fplex/",
+                          "image://resource%3A%2F%2Fart%2Fa.png/"], opened)
+
     def test_art_preserves_opaque_pixels_and_bounds_cache(self):
         from PIL import Image
         import tempfile

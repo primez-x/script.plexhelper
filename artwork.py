@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+from urllib.parse import quote
 
 from PIL import Image, ImageFilter
 
@@ -20,7 +21,8 @@ def render(folder, source, image, mode, size=480, radius=60):
         return str(target)
     if image is None:
         import xbmcvfs
-        handle = xbmcvfs.File(source)
+        # Kodi's own copy: Plex drops the address when the artwork changes
+        handle = xbmcvfs.File(source if source.startswith("image://") else "image://%s/" % quote(source, safe=""))
         try:
             content = handle.readBytes(24 * 1024 * 1024)
         finally:
