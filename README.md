@@ -14,6 +14,8 @@ The server checks the Plex Watchlist every 4 seconds and sends new titles to Rad
 `FRIENDS=true`, the server also sends titles from the Watchlists of friends. The server never removes a title.
 
 `GET /status` returns the state of each title: `{"plex://movie/…": {"title": …, "state": …, "progress": …}}`.
+`POST /poke` makes the server read the Watchlist now.
+
 While a show searches or downloads, the answer also holds the seasons and episodes in progress.
 
 | State | Meaning |
@@ -58,6 +60,8 @@ The server reads the Plex token and the Radarr and Sonarr keys from these files.
 Set the address of the server in the add-on settings. The skin reads these Home window properties:
 
 - `PlexHelper.Watchlist.Searching`, `PlexHelper.Watchlist.Active`: Plex ids as `|plex://movie/…|plex://show/…|`.
+- `PlexHelper.Detail.State` (`searching`, `downloading`, `importing` or `available`) and `PlexHelper.Detail.Progress`:
+  the title on the open details page.
 - `PlexHelper.Watchlist.Ring.N`: Plex ids of the downloads that are N percent done.
 
 ## Test

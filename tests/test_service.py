@@ -22,6 +22,15 @@ class PropertyTests(unittest.TestCase):
             {name: value for name, value in found.items() if value})
         self.assertEqual({""}, set(service.properties({}).values()))
 
+    def test_details_page_shows_the_state_of_its_own_title(self):
+        items = {"plex://movie/a1": {"state": "downloading", "progress": 42}, "plex://show/b2": {"state": "searching"},
+                 "plex://movie/c3": {"state": "accepted"}, "plex://movie/d4": {"state": "available"}}
+        self.assertEqual(("downloading", "42"), service.detail(items, "a1"))
+        self.assertEqual(("searching", ""), service.detail(items, "b2"))
+        self.assertEqual(("available", ""), service.detail(items, "d4"))
+        for key in ("c3", "", "1", "none"):
+            self.assertEqual(("", ""), service.detail(items, key), key)
+
 
 class FocusTests(unittest.TestCase):
     def test_focus_debounce_stale_reply_and_empty_focus(self):

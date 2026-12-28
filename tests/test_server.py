@@ -279,6 +279,28 @@ class ServiceTests(unittest.TestCase):
         self.tick()
         self.assertEqual(["plex://show/s"], list(self.service.items))
 
+    def test_finished_title_stays_after_the_watchlist_drops_the_title(self):
+        self.fake.library["radarr"] = [{"id": 5, "tmdbId": 1, "hasFile": False, "isAvailable": True}]
+        self.fake.watchlist = [movie("a", 1), movie("b", 2)]
+        self.fake.library["radarr"].append({"id": 6, "tmdbId": 2, "hasFile": False, "isAvailable": True})
+        self.fake.queue["radarr"] = [{"movieId": 5, "size": 100, "sizeleft": 1, "trackedDownloadState": "downloading"}]
+        self.tick()
+        self.fake.queue["radarr"], self.fake.library["radarr"][0]["hasFile"] = [], True
+        self.tick()
+        self.fake.watchlist = []
+        self.tick()
+        # An open details page can still show that the title is ready; a title that never arrived goes
+        self.assertEqual({"plex://movie/a": "available"}, {k: v["state"] for k, v in self.service.items.items()})
+        self.tick(server.KEEP_SECONDS)
+        self.assertEqual({}, self.service.items)
+
+    def test_poke_reads_the_watchlist_at_once(self):
+        http = server.serve(self.service, "127.0.0.1", 0)
+        self.addCleanup(http.server_close)
+        self.addCleanup(http.shutdown)
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/poke" % http.server_port, method="POST"))
+        self.assertTrue(self.service.wake.is_set())
+
     def test_upgrades_are_not_downloads(self):
         self.fake.library["sonarr"] = [{"id": 3, "tvdbId": 9, "statistics": {"episodeFileCount": 4, "episodeCount": 4}}]
         self.fake.library["radarr"] = [{"id": 5, "tmdbId": 1, "hasFile": True}]

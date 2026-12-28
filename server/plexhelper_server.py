@@ -15,12 +15,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 POLL_SECONDS = 4
 FRIENDS_SECONDS = 60
 RETRY_SECONDS = 5 * 60
+KEEP_SECONDS = 60 * 60  # A finished title stays in the status for open details pages
 PAGE_SIZE = 100  # Plex sends 20 rows without a size and rejects more than 100 seasons or episodes
 REFRESH_SECONDS = 30
 # Radarr and Sonarr start the search a few seconds after an add
 SEARCH_START_SECONDS = 30
 DOWNLOAD_REFRESH_SECONDS = 10
 CLIENT_ID = "plexhelper-server"
+ACTIVE = ("searching", "downloading", "importing")
 SEARCHES = ("MoviesSearch", "SeriesSearch", "SeasonSearch", "MissingEpisodeSearch")
 
 
@@ -103,6 +105,7 @@ class Title:
         self.number = ids.get("tmdb" if media_type == "movie" else "tvdb")
         self.row, self.checked, self.added, self.retry = None, 0, None, 0
         self.listed, self.status = True, {"state": "watchlisted"}
+        self.done = None
         self.guids = None  # Plex ids by (season, episode); episode None is the season
 
 
@@ -112,7 +115,7 @@ class Service:
         self.arrs = {"movie": Arr(env, "radarr"), "show": Arr(env, "sonarr")}
         self.titles, self.etag, self.plex_retry, self.plex_errors = {}, None, 0, 0
         self.friends_url, self.friends_next = None, 0
-        self.items = {}
+        self.items, self.wake = {}, threading.Event()
 
     def plex(self, path, body=None, base="PLEX_DISCOVER_URL", **headers):
         token = ET.parse(self.env["PLEX_PREFERENCES"]).getroot().get("PlexOnlineToken")
@@ -182,7 +185,7 @@ class Service:
 
     def send(self, title, arr):
         """Find the title in Radarr or Sonarr, or add the title there."""
-        active = title.status["state"] in ("searching", "downloading", "importing")
+        active = title.status["state"] in ACTIVE
         if title.row and not active and self.now() - title.checked < REFRESH_SECONDS:
             return
         if not title.row and self.now() < title.retry:
@@ -285,12 +288,15 @@ class Service:
             for key, title in titles.items():
                 try:
                     self.send(title, arr)
-                    title.status = self.progress(title, arr)
-                    if title.own and media_type == "show" and title.status["state"] in ("searching", "downloading", "importing"):
+                    before, title.status = title.status["state"], self.progress(title, arr)
+                    if title.status["state"] == "available" and before in ACTIVE:
+                        title.done = self.now()
+                    if title.own and media_type == "show" and title.status["state"] in ACTIVE:
                         parts.update(self.parts(key, title, arr))
                 except Exception as error:
                     log("title_error", app=arr.name, title=title.name, reason=reason(error))
-                if not title.listed and title.status["state"] not in ("searching", "downloading", "importing"):
+                kept = title.done and self.now() - title.done < KEEP_SECONDS
+                if not (title.listed or title.status["state"] in ACTIVE or kept):
                     del self.titles[key]
             if (any(t.status["state"] == "downloading" for t in titles.values())
                     and self.now() - arr.refreshed >= DOWNLOAD_REFRESH_SECONDS):
@@ -314,7 +320,8 @@ class Service:
                 self.tick()
             except Exception as error:
                 log("tick_error", reason=reason(error))
-            time.sleep(POLL_SECONDS)
+            self.wake.wait(POLL_SECONDS)
+            self.wake.clear()
 
 
 def serve(service, host, port):
@@ -336,6 +343,13 @@ def serve(service, host, port):
             if self.path != "/status":
                 return self.reply({}, 404)
             self.reply(service.items)
+
+        def do_POST(self):
+            """/poke reads the Watchlist now."""
+            if self.path != "/poke":
+                return self.reply({}, 404)
+            service.wake.set()
+            self.reply({})
 
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True

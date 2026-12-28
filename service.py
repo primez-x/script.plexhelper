@@ -34,29 +34,62 @@ def properties(items):
     return {name: "|%s|" % "|".join(guids) if guids else "" for name, guids in groups.items()}
 
 
+def detail(items, key):
+    """Return the state and the percentage of the title with this Plex key, for its details page."""
+    item = next((item for guid, item in items.items() if key and guid.rsplit("/", 1)[1] == key), {})
+    if item.get("state") not in ("searching", "downloading", "importing", "available"):
+        return "", ""
+    return item["state"], str(item["progress"]) if item["state"] == "downloading" else ""
+
+
+def _detail_key(window):
+    """Return the Plex key of an open details page of a title that is not in the library."""
+    if not xbmc.getCondVisibility("Window.IsVisible(movieinformation)"):
+        return ""
+    identity = window.getProperty("PKC.Watchlist.Detail.Identity")
+    return identity[5:] if identity.startswith("plex.") else window.getProperty("PKC.Watchlist.Detail.RatingKey") if identity else ""
+
+
 def _watchlist(monitor, window):
-    shown, failed = {}, False
-    wait = 0.1
-    while not monitor.waitForAbort(wait):
+    shown, items, failed, watched = {}, {}, False, None
+    due = opened = 0
+    while not monitor.waitForAbort(0.5):
         if xbmc.getCondVisibility("Window.IsActive(fullscreenvideo)"):
-            wait = POLL_SECONDS
             continue
-        try:
-            server = xbmcaddon.Addon().getSetting("server").rstrip("/")
-            with urllib.request.urlopen(server + "/status", timeout=4) as response:
-                wanted = properties(json.load(response))
-            wait, failed = POLL_SECONDS, False
-        except Exception as error:
-            wanted, wait = properties({}), ERROR_SECONDS
-            if not failed:
-                xbmc.log("script.plexhelper: no status: %s" % type(error).__name__, xbmc.LOGWARNING)
-            failed = True
+        now, key = time.monotonic(), _detail_key(window)
+        server = xbmcaddon.Addon().getSetting("server").rstrip("/")
+        # A new Watchlist title on the page: do not wait for the next check of the server
+        added = (key, window.getProperty("PKC.Watchlist.Detail.State")) if key else None
+        if added != watched:
+            if watched and added == (watched[0], "present"):
+                try:
+                    urllib.request.urlopen(urllib.request.Request(server + "/poke", method="POST"), timeout=2).close()
+                except Exception:
+                    pass
+            watched, due = added, 0
+        if now >= due:
+            try:
+                with urllib.request.urlopen(server + "/status", timeout=4) as response:
+                    items = json.load(response)
+                due, failed = now + (1 if key else POLL_SECONDS), False
+            except Exception as error:
+                items, due = {}, now + ERROR_SECONDS
+                if not failed:
+                    xbmc.log("script.plexhelper: no status: %s" % type(error).__name__, xbmc.LOGWARNING)
+                failed = True
         if monitor.abortRequested():
             return
+        wanted = {"Watchlist." + name: value for name, value in properties(items).items()}
+        wanted["Detail.State"], wanted["Detail.Progress"] = detail(items, key)
+        wanted["Detail.Key"] = key if wanted["Detail.State"] else ""
         for name, value in wanted.items():
             if value != shown.get(name):
-                window.setProperty("PlexHelper.Watchlist." + name, value)
+                window.setProperty("PlexHelper." + name, value)
         shown = wanted
+        if wanted["Detail.State"] == "available" and now - opened >= 4:
+            # PKC replaces the page by the library page when the library has the title
+            opened = now
+            xbmc.executebuiltin("RunPlugin(plugin://plugin.video.plexkodiconnect/?mode=discover_detail&library_only=1&rating_key=%s)" % key)
 
 
 class Images:
