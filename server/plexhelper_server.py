@@ -81,6 +81,8 @@ class Arr:
         for row in self.api("queue/details"):
             if row.get("episodeHasFile"):
                 continue  # A better copy of an episode that the library has
+            if row.get("errorMessage") and not row.get("size"):
+                continue  # The download program gave up; Radarr or Sonarr searches again
             queue.setdefault(row.get(field), []).append(row)
         searching = set()
         for command in self.api("command"):
@@ -96,7 +98,8 @@ def downloaded(record):
 
 
 def importing(record):
-    return record.get("trackedDownloadState", "").startswith("import")
+    # All bytes are here: the download program still repairs or unpacks the files, or the import runs
+    return downloaded(record) == 1 or record.get("trackedDownloadState", "").startswith("import")
 
 
 class Title:

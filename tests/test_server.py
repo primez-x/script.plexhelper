@@ -204,7 +204,13 @@ class ServiceTests(unittest.TestCase):
         self.fake.queue["radarr"] = [{"movieId": 5, "size": 1000, "sizeleft": 250, "trackedDownloadState": "downloading"}]
         self.tick()
         self.assertEqual(("downloading", 75), (self.state("plex://movie/a")["state"], self.state("plex://movie/a")["progress"]))
-        self.fake.queue["radarr"][0].update(sizeleft=0, trackedDownloadState="importPending")
+        self.fake.queue["radarr"][0].update(size=0, sizeleft=0, errorMessage="Aborted, cannot be completed")
+        self.tick()
+        self.assertNotEqual("downloading", self.state("plex://movie/a")["state"])
+        self.fake.queue["radarr"][0].update(size=1000, sizeleft=0, errorMessage="")
+        self.tick()
+        self.assertEqual("importing", self.state("plex://movie/a")["state"])
+        self.fake.queue["radarr"][0].update(trackedDownloadState="importPending")
         self.tick()
         self.assertEqual("importing", self.state("plex://movie/a")["state"])
         self.fake.queue["radarr"], self.fake.library["radarr"][0]["hasFile"] = [], True
