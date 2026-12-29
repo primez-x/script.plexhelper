@@ -21,6 +21,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install test dependencies
+        run: python3 -m pip install --disable-pip-version-check pillow==11.1.0
+
       - name: Check publish rules
         env:
           PRIMEZ_BEFORE_SHA: ${{ github.event.before }}
