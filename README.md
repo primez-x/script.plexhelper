@@ -16,6 +16,10 @@ The server checks the Plex Watchlist every 4 seconds and sends new titles to Rad
 `GET /status` returns the state of each title: `{"plex://movie/…": {"title": …, "state": …, "progress": …}}`.
 `POST /poke` makes the server read the Watchlist now.
 
+The answer also holds every other new download and search in Radarr and Sonarr, such as a new episode of a show
+in the library. Upgrades of files in the library and imports that wait for a person are not in the answer. `ready` is
+`true` for one hour after new files of a title arrive.
+
 While a show searches or downloads, the answer also holds the seasons and episodes in progress.
 
 | State | Meaning |
@@ -23,7 +27,7 @@ While a show searches or downloads, the answer also holds the seasons and episod
 | `watchlisted` | Not in Radarr or Sonarr yet |
 | `accepted` | In Radarr or Sonarr, but no search or download runs. Often the title is not released yet |
 | `searching` | A search runs |
-| `downloading` | `progress` is 0 to 99. A show counts each aired episode |
+| `downloading` | `progress` is 0 to 99. A Watchlist show counts each aired episode, and another show counts the episodes of the active download |
 | `importing` | The download is complete |
 | `available` | The files are in place |
 
@@ -62,6 +66,10 @@ Set the address of the server in the add-on settings. The skin reads these Home 
 - `PlexHelper.Watchlist.Searching`, `PlexHelper.Watchlist.Active`: Plex ids as `|plex://movie/…|plex://show/…|`.
 - `PlexHelper.Detail.State` (`searching`, `downloading`, `importing` or `available`) and `PlexHelper.Detail.Progress`:
   the title on the open details page.
+- `PlexHelper.Downloads.State` (`searching`, `downloading`, `importing` or `ready`), `.Title` (empty for more than one
+  title), `.Count` and `.Progress`: one status for all titles in progress.
+- `PlexHelper.Downloads.Keys`: the Plex keys of these titles, with a dot between them. A row with focus keeps its titles.
+- `PlexHelper.Downloads.RowFocused`: `true` while an item with the property `PlexDownload` has focus on Home.
 - `PlexHelper.Watchlist.Ring.N`: Plex ids of the downloads that are N percent done.
 
 ## Test

@@ -32,6 +32,71 @@ class PropertyTests(unittest.TestCase):
             self.assertEqual(("", ""), service.detail(items, key), key)
 
 
+class DownloadsTests(unittest.TestCase):
+    """Failure modes: progress reloads the row; the row loses a title that has focus; a season counts as a
+    title; Kodi starts with old "ready" messages; a message is lost behind a menu or a movie; a message
+    stays; an outage of the server repeats a message."""
+
+    def setUp(self):
+        self.downloads = service.Downloads()
+
+    def poll(self, now=0, row=False, visible=True, **items):
+        kinds = {"s": ("searching", {}), "i": ("importing", {"progress": 100}), "r": ("available", {"ready": True}), "a": ("accepted", {})}
+        self.downloads.update({"plex://movie/" + key: dict(
+            {"title": key.upper(), "state": "downloading", "progress": value} if isinstance(value, int) else
+            dict(kinds[value][1], title=key.upper(), state=kinds[value][0])) for key, value in items.items()})
+        return self.fields(now, row, visible)
+
+    def fields(self, now=0, row=False, visible=True):
+        found = self.downloads.fields(now, row, visible)
+        return tuple(found["Downloads." + name] for name in ("Keys", "State", "Title", "Count", "Progress"))
+
+    def test_pill_and_row_follow_the_titles(self):
+        self.assertEqual(("", "", "", "", ""), self.poll(x="a"))
+        self.assertEqual(("x", "searching", "X", "1", "0"), self.poll(x="s"))
+        self.assertEqual(("x.y", "downloading", "X", "1", "40"), self.poll(x=40, y="s"))
+        self.assertEqual(("y.x", "downloading", "", "2", "50"), self.poll(x=20, y=80))
+        self.assertEqual(("y.x", "importing", "", "2", "100"), self.poll(x="i", y="i"))
+
+    def test_progress_does_not_change_the_row(self):
+        self.poll(x=40, y=30)
+        self.assertEqual("x.y", self.poll(x=41, y=90)[0])
+
+    def test_seasons_and_episodes_are_not_titles(self):
+        self.downloads.update({"plex://show/a": {"title": "A", "state": "downloading", "progress": 5},
+                               "plex://season/b": {"state": "downloading", "progress": 50}})
+        self.assertEqual(("a", "downloading", "A", "1", "5"), self.fields())
+
+    def test_row_with_focus_keeps_a_finished_title(self):
+        self.poll(x=90, y=10)
+        self.assertEqual("x.y.z", self.poll(row=True, x="r", y=95, z=99)[0])
+        self.assertEqual("x.y.z", self.poll(row=True, x="r", y="r", z="r")[0])
+        self.assertEqual("", self.fields()[0])
+
+    def test_ready_message_waits_for_the_hub_and_ends(self):
+        self.poll(x=90, y=10)
+        self.poll(visible=False, x="r", y=20)
+        self.assertEqual("downloading", self.fields(100, visible=False)[1])
+        self.assertEqual(("ready", "X", "1"), self.fields(200)[1:4])
+        self.assertEqual("ready", self.fields(200 + service.READY_SECONDS - 1)[1])
+        self.assertEqual("downloading", self.fields(200 + service.READY_SECONDS)[1])
+        self.assertEqual("downloading", self.poll(300, x="r", y=30)[1])
+
+    def test_titles_that_finish_together_share_one_message(self):
+        self.poll(x=90, y=10)
+        self.assertEqual(("", "ready", "", "2"), self.poll(1, x="r", y="r")[:4])
+
+    def test_start_of_kodi_does_not_announce_old_titles(self):
+        self.assertEqual("", self.poll(x="r")[1])
+        self.assertEqual("ready", self.poll(x="r", y="r")[1])
+
+    def test_outage_clears_the_view_and_does_not_repeat_a_message(self):
+        self.poll(x=90, y="r")
+        self.downloads.clear()
+        self.assertEqual("", self.fields()[0])
+        self.assertEqual(("", "ready", "X", "1"), self.poll(x="r", y="r")[:4])
+
+
 class FocusTests(unittest.TestCase):
     def test_focus_debounce_stale_reply_and_empty_focus(self):
         from unittest.mock import Mock

@@ -6,6 +6,11 @@ without an id is retried on each pass, season packs count once per episode, a sh
 download state when the first episode leaves the Watchlist, an upgrade of a file counts as
 progress, an episode that is not aired yet holds a season below 100%, and a key leaks into
 the status.
+
+Downloads that are not on the Watchlist: a new episode of a library show does not show, starts at
+99%, or never reports that the episode is ready; an upgrade or a blocked import shows as a
+download; an aborted download reports ready; a title is added to Radarr or Sonarr because of its
+download; the same title shows twice; a title that Plex does not know is looked up on each pass.
 """
 
 import json
@@ -29,6 +34,7 @@ class Fake:
         self.queue = {"radarr": [], "sonarr": []}
         self.commands = {"radarr": [], "sonarr": []}
         self.episodes, self.children, self.children_reads = [], {}, 0
+        self.plex_ids, self.matches = {}, 0
         self.posts, self.down, self.full_lists, self.race = [], set(), 0, False
         fake = self
 
@@ -49,6 +55,10 @@ class Fake:
                 url = urllib.parse.urlsplit(self.path)
                 query = dict(urllib.parse.parse_qsl(url.query))
                 _, app, *rest = url.path.split("/")
+                if app == "plexmeta" and rest[-1] == "matches":
+                    fake.matches += 1
+                    guid = fake.plex_ids.get(query["guid"])
+                    return self.reply({"MediaContainer": {"Metadata": [{"guid": guid}] if guid else []}})
                 if app == "plexmeta":
                     fake.children_reads += 1
                     start = int(query.get("X-Plex-Container-Start", 0))
@@ -73,6 +83,8 @@ class Fake:
                 if what in ("movie", "series"):
                     field = "tmdbId" if what == "movie" else "tvdbId"
                     return self.reply([r for r in fake.library[app] if str(r[field]) == query[field]])
+                if len(rest) == 4 and rest[2] in ("movie", "series") and rest[3].isdigit():
+                    return self.reply(next(r for r in fake.library[app] if r["id"] == int(rest[3])))
                 if what == "movie/lookup/tmdb":
                     return self.reply({"tmdbId": int(query["tmdbId"]), "title": "found"})
                 if what == "series/lookup":
@@ -321,6 +333,87 @@ class ServiceTests(unittest.TestCase):
         self.tick()
         self.assertEqual([44], [b["tmdbId"] for _, b in self.fake.posts])
         self.assertEqual({}, self.service.items)
+
+    def library_show(self, files, count):
+        self.fake.library["sonarr"] = [{"id": 3, "tvdbId": 9, "title": "s", "statistics": {"episodeFileCount": files, "episodeCount": count}}]
+        self.fake.plex_ids = {"tvdb://9": "plex://show/s"}
+        self.fake.children = {"s": []}
+
+    def test_new_episode_of_a_library_show_counts_only_that_episode(self):
+        self.library_show(99, 101)  # One more episode is missing and stays missing
+        self.fake.queue["sonarr"] = [{"seriesId": 3, "episodeId": 1, "size": 100, "sizeleft": 90}]
+        self.tick()
+        self.assertEqual({"state": "downloading", "progress": 10, "title": "s"}, self.state("plex://show/s"))
+        self.fake.library["sonarr"][0]["statistics"]["episodeFileCount"], self.fake.queue["sonarr"] = 100, []
+        self.tick()
+        self.assertTrue(self.state("plex://show/s")["ready"])
+        self.assertEqual([], self.fake.posts)
+        self.tick(server.KEEP_SECONDS)
+        self.assertEqual({}, self.service.items)
+
+    def test_batch_progress_does_not_fall_when_an_episode_arrives(self):
+        self.library_show(10, 12)
+        self.fake.queue["sonarr"] = [{"seriesId": 3, "episodeId": e, "size": 100, "sizeleft": 50} for e in (1, 2)]
+        self.tick()
+        self.assertEqual(50, self.state("plex://show/s")["progress"])
+        self.fake.library["sonarr"][0]["statistics"]["episodeFileCount"] = 11
+        self.fake.queue["sonarr"].pop()
+        self.tick()
+        self.assertEqual(75, self.state("plex://show/s")["progress"])
+
+    def test_friends_download_shows_once_and_moves_to_the_own_watchlist(self):
+        self.fake.friends = [{"title": "f", "category": "movie", "guids": ["tmdb://44"]}]
+        self.fake.plex_ids = {"tmdb://44": "plex://movie/f"}
+        self.tick()
+        self.fake.library["radarr"][0]["title"] = "f"
+        self.fake.queue["radarr"] = [{"movieId": 1, "size": 100, "sizeleft": 40}]
+        self.tick()
+        self.assertEqual({"plex://movie/f": {"state": "downloading", "progress": 60, "title": "f"}}, self.service.items)
+        self.fake.watchlist, self.fake.queue["radarr"] = [movie("f", 44)], []
+        self.tick(server.FRIENDS_SECONDS)
+        self.tick()
+        self.assertEqual(["plex://movie/f"], list(self.service.items))
+        self.assertEqual(1, len(self.fake.posts))
+
+    def test_aborted_download_is_not_ready(self):
+        self.library_show(1, 3)
+        self.fake.queue["sonarr"] = [{"seriesId": 3, "episodeId": 1, "size": 100, "sizeleft": 90}]
+        self.tick()
+        self.fake.queue["sonarr"] = []
+        self.tick()
+        self.assertEqual({}, self.service.items)
+
+    def test_upgrades_and_blocked_imports_of_other_titles_do_not_show(self):
+        self.library_show(4, 4)
+        self.fake.library["radarr"] = [{"id": 5, "tmdbId": 1, "title": "a", "hasFile": True}, {"id": 6, "tmdbId": 2, "title": "b", "hasFile": False}]
+        self.fake.plex_ids.update({"tmdb://1": "plex://movie/a", "tmdb://2": "plex://movie/b"})
+        self.fake.commands["sonarr"] = [{"name": "SeriesSearch", "status": "started", "body": {"seriesId": 3}},
+                                        {"name": "MissingEpisodeSearch", "status": "started", "body": {}}]
+        self.fake.queue["radarr"] = [{"movieId": 5, "size": 100, "sizeleft": 50}, {"size": 100, "sizeleft": 50},
+                                     {"movieId": 6, "size": 100, "sizeleft": 0, "trackedDownloadState": "importBlocked"},
+                                     {"movieId": 6, "size": 100, "sizeleft": 0, "trackedDownloadState": "importPending", "trackedDownloadStatus": "warning"}]
+        self.tick()
+        self.assertEqual({}, self.service.items)
+        self.assertEqual(0, self.fake.matches)
+
+    def test_watchlist_title_without_id_follows_its_download(self):
+        self.fake.library["radarr"] = [{"id": 5, "tmdbId": 1, "title": "a", "hasFile": False, "statistics": {"movieFileCount": 0}}]
+        self.fake.plex_ids = {"tmdb://1": "plex://movie/a"}
+        self.fake.watchlist = [movie("a", None)]
+        self.fake.queue["radarr"] = [{"movieId": 5, "size": 100, "sizeleft": 50}]
+        self.tick()
+        self.assertEqual(50, self.state("plex://movie/a")["progress"])
+        self.fake.queue["radarr"][0]["sizeleft"] = 20
+        self.tick()
+        self.assertEqual((80, 1), (self.state("plex://movie/a")["progress"], self.fake.matches))
+
+    def test_title_that_plex_does_not_know_is_not_looked_up_on_each_pass(self):
+        self.library_show(1, 2)
+        self.fake.plex_ids = {}
+        self.fake.queue["sonarr"] = [{"seriesId": 3, "episodeId": 1, "size": 100, "sizeleft": 90}]
+        self.tick()
+        self.tick()
+        self.assertEqual(({}, 1), (self.service.items, self.fake.matches))
 
     def test_http_client_gets_the_status_and_no_secrets(self):
         self.tick()

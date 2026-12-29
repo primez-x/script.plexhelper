@@ -2,7 +2,8 @@
 
 Each property holds the Plex ids in that state, as "|plex://movie/...|plex://show/...|".
 PlexHelper.Watchlist.Active holds the titles that search, download or import. PlexHelper.Watchlist.Ring.N
-holds the downloads that are N percent done.
+holds the downloads that are N percent done. PlexHelper.Downloads.* describes all titles in progress
+together, see README.md.
 """
 import json
 import threading
@@ -17,6 +18,9 @@ import xbmcgui
 
 POLL_SECONDS = 3
 ERROR_SECONDS = 15
+PLAYBACK_SECONDS = 30
+READY_SECONDS = 7
+ACTIVE = ("searching", "downloading", "importing")
 NAMES = ["Searching", "Active"] + ["Ring.%d" % step for step in range(101)]
 
 
@@ -25,7 +29,7 @@ def properties(items):
     groups = {name: [] for name in NAMES}
     for guid, item in items.items():
         state = item["state"]
-        if state in ("searching", "downloading", "importing"):
+        if state in ACTIVE:
             groups["Active"].append(guid)
             if state == "searching":
                 groups["Searching"].append(guid)
@@ -37,9 +41,68 @@ def properties(items):
 def detail(items, key):
     """Return the state and the percentage of the title with this Plex key, for its details page."""
     item = next((item for guid, item in items.items() if key and guid.rsplit("/", 1)[1] == key), {})
-    if item.get("state") not in ("searching", "downloading", "importing", "available"):
+    if item.get("state") not in ACTIVE + ("available",):
         return "", ""
     return item["state"], str(item["progress"]) if item["state"] == "downloading" else ""
+
+
+class Downloads:
+    """The titles in progress, for one row and one status line, and a short message for each title that arrives."""
+
+    def __init__(self):
+        self.titles, self.ready = {}, None
+        self.row, self.keys = None, []
+        self.waiting, self.message, self.until = [], [], 0
+
+    def update(self, items):
+        # Seasons and episodes have no title
+        self.titles = {guid.rsplit("/", 1)[1]: item for guid, item in items.items()
+                       if "title" in item and item["state"] in ACTIVE}
+        ready = {guid: item["title"] for guid, item in items.items() if item.get("ready")}
+        if self.ready is not None:
+            self.waiting += [title for guid, title in ready.items() if guid not in self.ready]
+        self.ready = ready
+
+    def clear(self):
+        self.titles = {}
+
+    def fields(self, now, row_focused, visible):
+        """Return the window properties. visible: the user can see a message now."""
+        def progress(key):
+            return self.titles[key].get("progress", -1)
+        # A new order reloads the row, so progress alone does not change the order
+        row = {key: item["state"] == "searching" for key, item in self.titles.items()}
+        if row_focused:
+            self.keys += [key for key in row if key not in self.keys]
+            self.row = None
+        elif row != self.row:
+            self.keys, self.row = sorted(row, key=progress, reverse=True), row
+        if self.waiting and visible and now >= self.until:
+            self.message, self.waiting, self.until = self.waiting, [], now + READY_SECONDS
+        if now < self.until:
+            state, titles, percent = "ready", self.message, 100
+        else:
+            found = [item for item in self.titles.values() if item["state"] != "searching"]
+            percent = sum(item["progress"] for item in found) // len(found) if found else 0
+            state = "" if not self.titles else "searching" if not found else "downloading" if any(
+                item["state"] == "downloading" for item in found) else "importing"
+            titles = [item["title"] for item in found or self.titles.values()]
+        return {"Downloads.Keys": ".".join(self.keys), "Downloads.State": state,
+                "Downloads.Title": titles[0] if len(titles) == 1 else "",
+                "Downloads.Count": str(len(titles) or ""), "Downloads.Progress": str(percent) if state else "",
+                "Downloads.RowFocused": "true" if row_focused else ""}
+
+
+def _downloads_row_focused():
+    container = xbmc.getInfoLabel("Window(Home).Property(AF3.WidgetContainer)")
+    return container.isdecimal() and xbmc.getCondVisibility(
+        "Window.IsActive(home) + !String.IsEmpty(Container(%s).ListItem.Property(PlexDownload))" % container)
+
+
+# A hub without a menu, a page or a screensaver on top
+HUB_VISIBLE = ("[Window.IsActive(home) | Window.IsActive(1101) | Window.IsActive(1102) | Window.IsActive(1103) | "
+               "Window.IsActive(1104) | Window.IsActive(1110)] + !System.HasActiveModalDialog + "
+               "!System.ScreenSaverActive + !System.DPMSActive + String.IsEmpty(Window(Home).Property(HomeSwitcher.IsVisible))")
 
 
 def _detail_key(window):
@@ -51,12 +114,16 @@ def _detail_key(window):
 
 
 def _watchlist(monitor, window):
-    shown, items, failed, watched = {}, {}, False, None
+    shown, items, failures, watched, playing = {}, {}, 0, None, False
+    downloads = Downloads()
     due = opened = 0
     while not monitor.waitForAbort(0.5):
-        if xbmc.getCondVisibility("Window.IsActive(fullscreenvideo)"):
+        now, before, playing = time.monotonic(), playing, xbmc.getCondVisibility("Window.IsActive(fullscreenvideo)")
+        if playing != before:
+            due = 0
+        if playing and now < due:
             continue
-        now, key = time.monotonic(), _detail_key(window)
+        key = "" if playing else _detail_key(window)
         server = xbmcaddon.Addon().getSetting("server").rstrip("/")
         # A new Watchlist title on the page: do not wait for the next check of the server
         added = (key, window.getProperty("PKC.Watchlist.Detail.State")) if key else None
@@ -71,15 +138,20 @@ def _watchlist(monitor, window):
             try:
                 with urllib.request.urlopen(server + "/status", timeout=4) as response:
                     items = json.load(response)
-                due, failed = now + (1 if key else POLL_SECONDS), False
+                downloads.update(items)
+                due, failures = now + (PLAYBACK_SECONDS if playing else 1 if key else POLL_SECONDS), 0
             except Exception as error:
-                items, due = {}, now + ERROR_SECONDS
-                if not failed:
+                due, failures = now + ERROR_SECONDS, failures + 1
+                if failures == 1:
                     xbmc.log("script.plexhelper: no status: %s" % type(error).__name__, xbmc.LOGWARNING)
-                failed = True
+                else:
+                    # A restart of the server does not clear the screen
+                    items = {}
+                    downloads.clear()
         if monitor.abortRequested():
             return
         wanted = {"Watchlist." + name: value for name, value in properties(items).items()}
+        wanted.update(downloads.fields(now, _downloads_row_focused(), xbmc.getCondVisibility(HUB_VISIBLE)))
         wanted["Detail.State"], wanted["Detail.Progress"] = detail(items, key)
         wanted["Detail.Key"] = key if wanted["Detail.State"] else ""
         for name, value in wanted.items():
